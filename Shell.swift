@@ -226,6 +226,13 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             WKUserScript(source: "window.__rkmNetVer=1", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // 游戏里的「退出」（大退）：网页问过、点了确定才 postMessage，真把 App 关掉（见文件末尾 AppBridge）
         cfg.userContentController.add(AppBridge(homeHost: home?.host ?? ""), name: "rkmapp")
+        // 机器码的原料（machineid.mjs 再 MD5 成 32 位）：identifierForVendor，同一开发者的 App 全卸了才变，不要权限。
+        // 只注入主框架（forMainFrameOnly），页面就是自己打包的那个站点
+        let vendorId = (UIDevice.current.identifierForVendor?.uuidString ?? "").filter { $0.isHexDigit || $0 == "-" }
+        if !vendorId.isEmpty {
+            cfg.userContentController.addUserScript(
+                WKUserScript(source: "window.__rkmDeviceId='i:\(vendorId)'", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         // 网页认这个才走原生震动（haptic.mjs）：没有它（老壳）就是没震动，不报错
         cfg.userContentController.addUserScript(
             WKUserScript(source: "window.__rkmHaptic=1", injectionTime: .atDocumentStart, forMainFrameOnly: true))
