@@ -89,7 +89,8 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
               let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return }
         if let s = o["url"] as? String { home = URL(string: s) }
         agent = (o["agent"] as? String) ?? ""
-        gateKey = Self.unmask((o["pk"] as? String) ?? "", (o["pm"] as? String) ?? "")
+        gateKey = Self.reveal((o["ks"] as? [String]) ?? [], (o["ko"] as? String) ?? "")
+        if gateKey.isEmpty { gateKey = Self.unmask((o["pk"] as? String) ?? "", (o["pm"] as? String) ?? "") }
     }
 
     static func makeRoot() -> URL {
@@ -172,6 +173,40 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     // 打包密钥：shell.json 里是「密钥 XOR 掩码」和掩码两段（appshell/packkey.mjs），异或回来
+    // 打包密钥 v2（shell.json 的 ks = 打乱的 4 段、ko = 顺序码），算法同 appshell/packkey.mjs revealKey。
+    // 核对数据：段 = 11.. 22.. 33.. 44..、ko = 3e3c3f3d -> 6d36ff4009d29b6c35fe4708d19a6334fd460fd099622bfc450ed798612af344
+    static func reveal(_ ks: [String], _ ko: String) -> String {
+        func bytes(_ s: String) -> [Int]? {
+            let a = Array(s.utf8)
+            guard a.count % 2 == 0 else { return nil }
+            var out: [Int] = []
+            var i = 0
+            while i < a.count {
+                guard let v = Int(String(bytes: [a[i], a[i + 1]], encoding: .ascii) ?? "", radix: 16) else { return nil }
+                out.append(v); i += 2
+            }
+            return out
+        }
+        guard ks.count == 4, let o = bytes(ko), o.count == 4 else { return "" }
+        var seg: [[Int]] = []
+        for s in ks { guard let b = bytes(s), b.count == 32 else { return "" }; seg.append(b) }
+        var pad = 0x5a
+        for s in 0..<4 { var i = 0; while i < 32 { pad = (pad * 31 + seg[s][i]) & 255; i += 7 } }
+        var slot = [Int](repeating: 0, count: 4)
+        var seen = 0
+        for i in 0..<4 {
+            slot[i] = o[i] ^ pad
+            if slot[i] < 0 || slot[i] > 3 || (seen & (1 << slot[i])) != 0 { return "" }
+            seen |= 1 << slot[i]
+        }
+        var out = ""
+        for i in 0..<32 {
+            let last = seg[slot[3]][(i * 5) % 32] ^ ((i * 73 + 41) & 255)
+            out += String(format: "%02x", last ^ seg[slot[0]][i] ^ seg[slot[1]][i] ^ seg[slot[2]][i])
+        }
+        return out
+    }
+
     private static func unmask(_ pk: String, _ pm: String) -> String {
         let a = Array(pk.utf8), b = Array(pm.utf8)
         guard a.count == 64, b.count == 64 else { return "" }
