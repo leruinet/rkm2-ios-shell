@@ -1,0 +1,94 @@
+# PumpViz 门户 iOS 外壳：在 GitHub 的 macOS 机器上编一次（swiftc 直接编，不用 Xcode 工程），
+# 产物 pumpviz-ios-shell.zip = arm64 可执行文件 Shell + 编译信息 build.json。
+# PumpViz 服务器出包时只换 Info.plist / 图标 / portal.json，打成未签名 .ipa，企业自己重签名。
+# 另编一份模拟器版，横屏 + 电脑版布局、竖屏各启动一次截图，确认能跑起来、能打开门户页面。
+name: build-pumpviz-ios-shell
+on:
+  workflow_dispatch:
+  push:
+    paths: ['Shell.swift', 'Info.plist.tpl', '.github/workflows/build.yml']
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 编译
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          SDKVER=$(xcrun --sdk iphoneos --show-sdk-version)
+          XV=$(xcodebuild -version)
+          XCV=$(echo "$XV" | head -1 | awk '{print $2}')
+          XCB=$(echo "$XV" | tail -1 | awk '{print $3}')
+          SDKB=$(xcrun --sdk iphoneos --show-sdk-build-version)
+          # DTXcode 形如 1640（Xcode 16.4）
+          DTX=$(echo "$XCV" | awk -F. '{printf "%d%d%d0", $1/10, $1%10, ($2==""?0:$2)}')
+          mkdir -p out
+          xcrun --sdk iphoneos swiftc -O -whole-module-optimization \
+            -target arm64-apple-ios15.0 -sdk "$SDK" \
+            -parse-as-library -module-name Shell \
+            Shell.swift -o out/Shell
+          xcrun strip -x out/Shell
+          lipo -info out/Shell
+          file out/Shell
+          cat > out/build.json <<EOF
+          {"sdkVersion":"$SDKVER","sdkBuild":"$SDKB","xcode":"$XCV","xcodeBuild":"$XCB","dtXcode":"$DTX","minOS":"15.0","commit":"$GITHUB_SHA"}
+          EOF
+          cat out/build.json
+          cd out && zip -q ../pumpviz-ios-shell.zip Shell build.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pumpviz-ios-shell
+          path: pumpviz-ios-shell.zip
+          retention-days: 90
+
+      - name: 模拟器启动测试
+        run: |
+          set -euo pipefail
+          SIMSDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          mkdir -p shots
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];print(next(x['udid'] for k in sorted(d,reverse=True) if 'iOS' in k for x in d[k] if x['name'].startswith('iPhone')))")
+          echo "device $DEV"
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          for MODE in landscape portrait; do
+            APP=sim-$MODE/Shell.app
+            mkdir -p "$APP"
+            xcrun --sdk iphonesimulator swiftc -Onone \
+              -target arm64-apple-ios15.0-simulator -sdk "$SIMSDK" \
+              -parse-as-library -module-name Shell Shell.swift -o "$APP/Shell"
+            if [ "$MODE" = landscape ]; then
+              O='<string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationLandscapeLeft</string>'; DESK=true
+            else
+              O='<string>UIInterfaceOrientationPortrait</string>'; DESK=false
+            fi
+            sed -e "s#__APP_NAME__#PumpViz Test#g" -e "s#__BUNDLE_ID__#com.pumpviz.simtest.$MODE#g" -e "s#__VERSION__#1.0.1#g" -e "s#__BUILD__#1#g" \
+                -e "s#__ORIENTATIONS_IPAD__#$O#" -e "s#__ORIENTATIONS__#$O#" \
+                -e "s#__DT_SDK_VERSION__#18.0#g" -e "s#__DT_SDK_BUILD__#22A#g" -e "s#__DT_XCODE__#1600#g" -e "s#__DT_XCODE_BUILD__#16A#g" \
+                Info.plist.tpl > "$APP/Info.plist"
+            printf '{"url":"https://www.pumpviz.com/","name":"PumpViz","hosts":["www.pumpviz.com"],"color":"#1565c0","orientation":"%s","desktop":%s}' "$MODE" "$DESK" > "$APP/portal.json"
+            for s in 120:AppIcon60x60@2x 180:AppIcon60x60@3x 152:AppIcon76x76@2x 167:AppIcon83.5x83.5@2x; do
+              sips -z ${s%%:*} ${s%%:*} icon.png --out "$APP/${s#*:}.png" >/dev/null
+            done
+            plutil -lint "$APP/Info.plist"
+            plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' "$APP/Info.plist"
+            plutil -replace DTPlatformName -string iphonesimulator "$APP/Info.plist"
+            codesign -s - --force "$APP"
+            xcrun simctl install "$DEV" "$APP"
+            BID=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist")
+            xcrun simctl launch "$DEV" "$BID"
+            sleep 25
+            xcrun simctl spawn "$DEV" launchctl list | grep -i "$BID" && echo "$MODE 进程在跑" || (echo "$MODE 进程没起来"; exit 1)
+            xcrun simctl io "$DEV" screenshot "shots/$MODE.png"
+            xcrun simctl terminate "$DEV" "$BID" || true
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-shots
+          path: shots/
+          retention-days: 14
