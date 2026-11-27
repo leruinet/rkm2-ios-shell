@@ -1,0 +1,84 @@
+# VPN43 iOS：在 GitHub macOS 机器上编 sing-box Libbox（iOS）+ App + PacketTunnel 扩展，输出未签名 ipa。
+# 配置/密码不在仓库里：下载产物后在本机注入扩展包，再由使用者自行重签名。
+name: build-vpn43-ios
+on:
+  workflow_dispatch:
+  push:
+
+env:
+  SINGBOX_VERSION: v1.14.5
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode 版本
+        run: |
+          ls /Applications | grep -i xcode || true
+          LATEST=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$LATEST" ] && sudo xcode-select -s "$LATEST"
+          xcodebuild -version
+
+      - uses: actions/cache@v4
+        id: libbox
+        with:
+          path: Libbox.xcframework
+          key: libbox-ios-${{ env.SINGBOX_VERSION }}-v1
+
+      - uses: actions/setup-go@v5
+        if: steps.libbox.outputs.cache-hit != 'true'
+        with:
+          go-version: '1.25.x'
+          cache: false
+
+      - name: 编译 Libbox（sing-box iOS 框架）
+        if: steps.libbox.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$SINGBOX_VERSION" https://github.com/SagerNet/sing-box.git sb
+          cd sb
+          make lib_install
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go run ./cmd/internal/build_libbox -target apple -platform ios
+          mv Libbox.xcframework ../Libbox.xcframework
+          cd .. && rm -rf sb
+          ls -la Libbox.xcframework
+
+      - name: 生成工程并编译（不签名）
+        run: |
+          set -euo pipefail
+          brew install xcodegen >/dev/null
+          xcodegen generate
+          xcodebuild -project VPN43.xcodeproj -target VPN43 -configuration Release -sdk iphoneos \
+            SYMROOT="$PWD/build" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO ARCHS=arm64 build | tail -80
+          APP=build/Release-iphoneos/VPN43.app
+          ls -la "$APP" "$APP/PlugIns"
+          du -sh "$APP" "$APP/PlugIns/Tunnel.appex"
+          mkdir -p out/Payload && cp -R "$APP" out/Payload/
+          XV=$(xcodebuild -version | head -1)
+          echo "{\"xcode\":\"$XV\",\"singbox\":\"$SINGBOX_VERSION\",\"commit\":\"$GITHUB_SHA\"}" > out/build.json
+          cd out && zip -qry ../VPN43-unsigned.ipa Payload && cd ..
+          ls -la VPN43-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vpn43-ios-unsigned
+          path: |
+            VPN43-unsigned.ipa
+            out/build.json
+          retention-days: 30
+
+      - name: 失败时上传 Libbox 头文件
+        if: failure()
+        run: |
+          mkdir -p hdr && find Libbox.xcframework -name '*.h' -exec cp {} hdr/ \; || true
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: libbox-headers
+          path: hdr

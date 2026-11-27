@@ -1,0 +1,47 @@
+# XcodeGen 工程定义（GitHub Actions 上生成 VPN43.xcodeproj）
+name: VPN43
+options:
+  bundleIdPrefix: com.lerui
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: "NO"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  VPN43:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lerui.vpn43
+        PRODUCT_NAME: VPN43
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: Tunnel
+        embed: true
+      - sdk: NetworkExtension.framework
+  Tunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Tunnel
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lerui.vpn43.tunnel
+        PRODUCT_NAME: Tunnel
+        INFOPLIST_FILE: Tunnel/Info.plist
+        OTHER_LDFLAGS: ["-lresolv"]
+    dependencies:
+      - framework: Libbox.xcframework
+        embed: false
+      - sdk: NetworkExtension.framework
