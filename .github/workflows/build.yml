@@ -22,7 +22,7 @@ jobs:
           [ -n "$LATEST" ] && sudo xcode-select -s "$LATEST"
           xcodebuild -version
 
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: libbox
         with:
           path: Libbox.xcframework
@@ -46,6 +46,13 @@ jobs:
           mv Libbox.xcframework ../Libbox.xcframework
           cd .. && rm -rf sb
           ls -la Libbox.xcframework
+
+      # 编完立刻存缓存（不等整个任务成功），后面步骤失败也不用重编 Libbox
+      - uses: actions/cache/save@v4
+        if: steps.libbox.outputs.cache-hit != 'true'
+        with:
+          path: Libbox.xcframework
+          key: libbox-ios-${{ env.SINGBOX_VERSION }}-v1
 
       - name: 生成工程并编译（不签名）
         run: |

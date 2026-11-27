@@ -45,3 +45,6 @@ targets:
       - framework: Libbox.xcframework
         embed: false
       - sdk: NetworkExtension.framework
+      # Libbox 内的 cronet 用到 UIApplication/UIDevice
+      - sdk: UIKit.framework
+      - sdk: SystemConfiguration.framework
